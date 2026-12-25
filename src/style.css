@@ -1,0 +1,190 @@
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+  -webkit-tap-highlight-color: transparent;
+}
+
+html,
+body {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: #000000;
+  color: #fff5e4;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  overscroll-behavior: none;
+}
+
+#app {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  background: #000000;
+  overflow: hidden;
+}
+
+#scene {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  touch-action: none;
+  background: #000000;
+}
+
+#open-btn {
+  position: fixed;
+  left: 50%;
+  top: 50%;
+  width: 180px;
+  height: 60px;
+  transform: translate(-50%, -50%);
+  background: transparent;
+  border: none;
+  border-radius: 999px;
+  cursor: pointer;
+  z-index: 20;
+  outline: none;
+  touch-action: none;
+  pointer-events: none;
+}
+
+#open-btn.active {
+  pointer-events: auto;
+}
+
+/* Act 2 & Act 3 completion dialogue - pure text, zero boxes/bubbles/borders */
+#dialogue {
+  position: fixed;
+  left: 50%;
+  top: 63%;
+  transform: translateX(-50%);
+  width: min(86vw, 340px);
+  text-align: center;
+  font-size: 16.5px;
+  line-height: 1.52;
+  font-weight: 400;
+  letter-spacing: 0.01em;
+  color: rgba(255, 245, 228, 0.94);
+  text-shadow: 0 0 18px rgba(255, 232, 198, 0.28);
+  pointer-events: none;
+  z-index: 15;
+  opacity: 0;
+  transition: opacity 0.42s ease, top 0.55s cubic-bezier(0.22, 1, 0.36, 1);
+  white-space: pre-wrap;
+}
+
+#dialogue.visible {
+  opacity: 1;
+}
+
+#dialogue.compact-top {
+  top: 37%;
+  font-size: 16px;
+}
+
+/* Act 3 minimalist code window */
+#code-window {
+  position: fixed;
+  left: 50%;
+  bottom: max(env(safe-area-inset-bottom, 0px) + 28px, 34px);
+  transform: translate(-50%, 16px);
+  width: min(91vw, 360px);
+  background: rgba(9, 9, 13, 0.74);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 14px;
+  padding: 12px 15px 16px;
+  z-index: 16;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.55s ease, transform 0.6s cubic-bezier(0.22, 1, 0.36, 1);
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.72), inset 0 1px 0 rgba(255, 255, 255, 0.04);
+}
+
+#code-window.visible {
+  opacity: 1;
+  transform: translate(-50%, 0);
+}
+
+.code-header {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+  font-size: 11.5px;
+  font-weight: 500;
+  letter-spacing: 0.025em;
+  color: rgba(255, 240, 246, 0.48);
+  padding-bottom: 10px;
+  margin-bottom: 11px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.code-body {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+  font-size: 12px;
+  line-height: 1.62;
+  letter-spacing: -0.01em;
+  color: #e8e2ec;
+  white-space: pre;
+  overflow: hidden;
+  min-height: 222px;
+}
+
+.code-cursor {
+  display: inline-block;
+  width: 6.5px;
+  height: 1.12em;
+  background: rgba(255, 200, 221, 0.92);
+  vertical-align: -2px;
+  margin-left: 1px;
+  border-radius: 1px;
+  box-shadow: 0 0 8px rgba(255, 200, 221, 0.55);
+  animation: cursorBlink 0.9s steps(1, end) infinite;
+}
+
+.code-cursor.hidden {
+  opacity: 0;
+  animation: none;
+}
+
+@keyframes cursorBlink {
+  0%, 49% {
+    opacity: 1;
+  }
+  50%, 100% {
+    opacity: 0;
+  }
+}
+
+/* Pastel Python syntax highlighting */
+.tok-comment {
+  color: #6f6a7d;
+  font-style: italic;
+}
+.tok-keyword {
+  color: #f3b0c9;
+}
+.tok-string {
+  color: #d7e8b8;
+}
+.tok-number {
+  color: #ffe3b3;
+}
+.tok-bool {
+  color: #c6b8ff;
+}
+.tok-fn {
+  color: #b8dcff;
+}
+.tok-ident {
+  color: #f2edf5;
+}
+.tok-punct {
+  color: #9e93a8;
+}

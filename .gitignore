@@ -1,0 +1,8 @@
+node_modules/
+dist/
+screenshots/
+.env
+.env.*
+scripts/bot_secrets.json
+*.log
+.DS_Store

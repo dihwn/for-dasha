@@ -8,7 +8,7 @@ const PROJECT_ROOT = path.resolve(import.meta.dirname, '..');
 const DIST_DIR = path.join(PROJECT_ROOT, 'dist');
 const SHOT_DIR = path.join(PROJECT_ROOT, 'screenshots');
 const REMOTE_URL = process.env.TEST_URL || '';
-const OUT_PREFIX = process.env.OUT_PREFIX || '';
+const OUT_PREFIX = process.env.OUT_PREFIX || 'v2_';
 
 fs.mkdirSync(SHOT_DIR, { recursive: true });
 
@@ -40,7 +40,7 @@ function startStaticServer() {
   });
 }
 
-async function waitFrames(page, ms = 1200) {
+async function waitFrames(page, ms = 600) {
   await page.waitForTimeout(ms);
   await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
 }
@@ -78,8 +78,7 @@ async function main() {
     page.on('console', (msg) => {
       if (msg.type() === 'error') {
         const text = msg.text();
-        // Ignore blocked external telegram script errors in offline headless if any
-        if (!text.includes('telegram-web-app.js')) {
+        if (!text.includes('telegram-web-app.js') && !text.includes('favicon.ico')) {
           consoleErrors.push(text);
         }
       }
@@ -90,80 +89,85 @@ async function main() {
     await page.waitForFunction(() => Boolean(window.__APP__), { timeout: 15000 });
 
     // Act 1 settled
-    await waitFrames(page, 2200);
+    await waitFrames(page, 2000);
     await page.screenshot({ path: path.join(SHOT_DIR, `${OUT_PREFIX}act1.png`) });
-    const bgHex = await page.evaluate(() => getComputedStyle(document.body).backgroundColor);
-    const s1 = await page.evaluate(() => window.__APP__.getState());
-    console.log('Act 1:', JSON.stringify(s1), 'body bg:', bgHex);
+    const btnRect = await page.evaluate(() => {
+      const r = document.getElementById('open-btn').getBoundingClientRect();
+      return { x: r.left, y: r.top, w: r.width, h: r.height };
+    });
+    console.log('Act 1 open-btn rect:', JSON.stringify(btnRect));
 
-    // Click open button naturally!
-    await page.click('#open-btn');
+    // Test tapping slightly off-center inside generous hit-box (real touch/click!)
+    await page.mouse.click(btnRect.x + btnRect.w * 0.80, btnRect.y + btnRect.h * 0.25);
+    await page.waitForFunction(() => window.__APP__.getState().act === 2, { timeout: 5000 });
+    console.log('Off-center tap triggered Act 2 immediately!');
+
+    // Act 2 Beat 1: busy looking aside ("Быстрее, быстрее..")
     await page.waitForFunction(() => {
       const s = window.__APP__.getState();
-      return s.act === 2 && s.act2Shocked && document.getElementById('dialogue').textContent.length >= 30;
+      return s.act === 2 && s.act2BeatIdx === 0 && s.act2Text.length >= 14;
+    }, { timeout: 10000 });
+    await waitFrames(page, 200);
+    await page.screenshot({ path: path.join(SHOT_DIR, `${OUT_PREFIX}act2_beat1.png`) });
+    console.log('Act 2 Beat 1:', await page.evaluate(() => window.__APP__.getState().act2Text));
+
+    // Act 2 Beat 3: shock ("Что?! УЖЕ?!")
+    await page.waitForFunction(() => {
+      const s = window.__APP__.getState();
+      return s.act === 2 && s.act2BeatIdx === 3 && s.act2Text.includes('УЖЕ');
     }, { timeout: 15000 });
-    await waitFrames(page, 450);
-    await page.screenshot({ path: path.join(SHOT_DIR, `${OUT_PREFIX}act2_line1.png`) });
-    console.log('Act 2 line 1:', await page.evaluate(() => document.getElementById('dialogue').textContent));
+    await waitFrames(page, 250);
+    await page.screenshot({ path: path.join(SHOT_DIR, `${OUT_PREFIX}act2_shock.png`) });
+    console.log('Act 2 Shock:', await page.evaluate(() => window.__APP__.getState().act2Text));
 
-    // Wait for line 2 (complete line!)
+    // Act 2 Beat 4: pleading worried eyes ("Я же буквально ничего не успел..")
     await page.waitForFunction(() => {
       const s = window.__APP__.getState();
-      return s.act === 2 && s.act2LineIdx === 1 && document.getElementById('dialogue').textContent.includes('готово');
+      return s.act === 2 && s.act2BeatIdx === 4 && s.act2Text.length >= 26;
     }, { timeout: 15000 });
-    await waitFrames(page, 450);
-    await page.screenshot({ path: path.join(SHOT_DIR, `${OUT_PREFIX}act2_line2.png`) });
-    console.log('Act 2 line 2:', await page.evaluate(() => document.getElementById('dialogue').textContent));
+    await waitFrames(page, 350);
+    await page.screenshot({ path: path.join(SHOT_DIR, `${OUT_PREFIX}act2_plead.png`) });
+    console.log('Act 2 Plead:', await page.evaluate(() => window.__APP__.getState().act2Text));
 
-    // Wait for Act 3 live coding
+    // Act 3 live coding (wait until sakura typed so we verify typo resolved & no spoiler!)
     await page.waitForFunction(() => {
       const s = window.__APP__.getState();
-      return s.act === 3 && document.getElementById('code-content').textContent.includes('sakura');
+      return s.act === 3 && document.getElementById('code-content').textContent.includes('layers = 4');
     }, { timeout: 25000 });
-    await waitFrames(page, 500);
+    await waitFrames(page, 400);
+    const codeSnapshot = await page.evaluate(() => document.getElementById('code-content').textContent);
     await page.screenshot({ path: path.join(SHOT_DIR, `${OUT_PREFIX}act3_coding.png`) });
-    console.log('Act 3 coding captured');
+    console.log('Act 3 coding has spoiler "лучшая"?', codeSnapshot.includes('лучшая'));
 
-    // Wait for Act 3 completion beat ("Фух, успел.. запускаю!")
+    // Act 3 done (happy ^ ^ eyes + wink + "Фух, успел.. запускаю!")
     await page.waitForFunction(() => {
       const s = window.__APP__.getState();
       return s.act === 3 && s.act3Phase === 'done';
     }, { timeout: 25000 });
-    await waitFrames(page, 250);
+    await waitFrames(page, 300);
     await page.screenshot({ path: path.join(SHOT_DIR, `${OUT_PREFIX}act3_done.png`) });
-    console.log('Act 3 done text:', await page.evaluate(() => document.getElementById('dialogue').textContent));
+    console.log('Act 3 done:', await page.evaluate(() => document.getElementById('dialogue').textContent));
 
-    // Wait for Act 4 to settle naturally
+    // Act 4 mid-bloom
     await page.waitForFunction(() => window.__APP__.getState().act === 4, { timeout: 15000 });
-    await waitFrames(page, 3200);
-    await page.screenshot({ path: path.join(SHOT_DIR, `${OUT_PREFIX}act4_sakura.png`) });
-    console.log('Act 4 sakura captured');
+    await waitFrames(page, 1100);
+    await page.screenshot({ path: path.join(SHOT_DIR, `${OUT_PREFIX}act4_blooming.png`) });
+    console.log('Act 4 blooming captured');
 
-    // Touch vortex test on Act 4 sakura (swipe directly across hero flowers!)
-    await page.mouse.move(210, 340);
+    // Act 4 full lush bloom
+    await waitFrames(page, 2800);
+    await page.screenshot({ path: path.join(SHOT_DIR, `${OUT_PREFIX}act4_sakura.png`) });
+    console.log('Act 4 full bloom captured');
+
+    // Act 4 touch scatter test across the center of the blossom!
+    await page.mouse.move(195, 420);
     await page.mouse.down();
-    await page.mouse.move(160, 290, { steps: 5 });
-    await page.mouse.move(240, 240, { steps: 5 });
-    await waitFrames(page, 220);
+    await page.mouse.move(135, 360, { steps: 5 });
+    await page.mouse.move(250, 320, { steps: 5 });
+    await waitFrames(page, 180);
     await page.screenshot({ path: path.join(SHOT_DIR, `${OUT_PREFIX}act4_touch.png`) });
     await page.mouse.up();
-    console.log('Act 4 touch captured');
-
-    // Also render a clean 640x360 BotFather /newapp preview if running locally
-    if (!REMOTE_URL) {
-      const previewCtx = await browser.newContext({
-        viewport: { width: 640, height: 360 },
-        deviceScaleFactor: 1
-      });
-      const pPage = await previewCtx.newPage();
-      await pPage.goto(targetUrl, { waitUntil: 'domcontentloaded', timeout: 30000 });
-      await pPage.waitForFunction(() => Boolean(window.__APP__), { timeout: 15000 });
-      await pPage.evaluate(() => window.__APP__.jumpToAct(4));
-      await waitFrames(pPage, 1200);
-      await pPage.screenshot({ path: path.join(SHOT_DIR, 'bot_preview_640x360.png') });
-      await previewCtx.close();
-      console.log('BotFather 640x360 preview captured');
-    }
+    console.log('Act 4 touch scatter captured');
 
     console.log('Console errors:', consoleErrors.length, consoleErrors);
     console.log('Page errors:', pageErrors.length, pageErrors);

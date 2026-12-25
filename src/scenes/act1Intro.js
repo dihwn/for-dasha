@@ -148,8 +148,8 @@ export function syncOpenButtonDOM(btnEl, system, bounds) {
   const topPt = system.worldToScreen(bounds.cx, bounds.cy + bounds.h * 0.5, 0);
   const botPt = system.worldToScreen(bounds.cx, bounds.cy - bounds.h * 0.5, 0);
 
-  const wPx = Math.max(rightPt.x - leftPt.x, 120) + 24;
-  const hPx = Math.max(botPt.y - topPt.y, 48) + 20;
+  const wPx = Math.max(rightPt.x - leftPt.x, 150) + 44;
+  const hPx = Math.max(botPt.y - topPt.y, 60) + 36;
   const cxPx = (leftPt.x + rightPt.x) * 0.5;
   const cyPx = (topPt.y + botPt.y) * 0.5;
 

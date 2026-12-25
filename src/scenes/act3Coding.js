@@ -1,35 +1,22 @@
 /**
- * Act 3: Live panic-coding "for_dasha.py" with pastel Python syntax highlighting,
- * realistic typing cadence, live typo ("rose" -> pause 250ms -> backspace -> "sakura"),
- * and completion beat ("Фух, успел.. запускаю!").
+ * Act 3: Spoiler-free live panic-coding "for_dasha.py".
+ * Zero "ты лучшая" spoiler inside the code!
+ * Keeps the funny live typo: flower = "rose" -> 260ms panic pause -> backspace -> "sakura".
  */
 
 const CODE_STEPS = [
   { text: '# только не спались..\n', baseMs: 28 },
-  { text: 'recipient = "Даша"\n', baseMs: 26 },
-  { text: 'flower = "rose"', baseMs: 28 },
-  { pause: 260 },
-  { backspace: 5, baseMs: 42 }, // deletes: rose"
+  { text: 'flower = "rose"', baseMs: 26, tag: 'typing_rose' },
+  { pause: 280, tag: 'typo_pause' },
+  { backspace: 5, baseMs: 40, tag: 'typo_fix' }, // deletes: rose"
   { text: 'sakura"\n', baseMs: 24 },
-  { text: 'mood = "10/10"\n', baseMs: 24 },
-  { text: 'message = "ты лучшая"\n\n', baseMs: 24 },
-  { text: 'def render():\n', baseMs: 26 },
-  { text: '    bloom(flower, petals=20000, glow=True)\n', baseMs: 21 },
-  { text: '    return message\n\n', baseMs: 24 },
-  { text: 'render()', baseMs: 30 }
+  { text: 'layers = 4\n', baseMs: 24 },
+  { text: 'glow = True\n\n', baseMs: 25 },
+  { text: 'def bloom(petals, depth):\n', baseMs: 24 },
+  { text: '    shade(petals, light=0.85, rim=True)\n', baseMs: 20 },
+  { text: '    return unfold(flower, depth)\n\n', baseMs: 22 },
+  { text: 'bloom(petals=5, depth=layers)', baseMs: 26 }
 ];
-
-export const FINAL_CODE_TEXT = `# только не спались..
-recipient = "Даша"
-flower = "sakura"
-mood = "10/10"
-message = "ты лучшая"
-
-def render():
-    bloom(flower, petals=20000, glow=True)
-    return message
-
-render()`;
 
 function escapeHtml(s) {
   return s
@@ -38,9 +25,6 @@ function escapeHtml(s) {
     .replace(/>/g, '&gt;');
 }
 
-/**
- * Minimal pastel Python highlighter preserving partial strings while live-typing.
- */
 export function highlightPython(source) {
   let out = '';
   let i = 0;
@@ -49,7 +33,6 @@ export function highlightPython(source) {
   while (i < n) {
     const ch = source[i];
 
-    // Comment
     if (ch === '#') {
       let j = i;
       while (j < n && source[j] !== '\n') j++;
@@ -58,7 +41,6 @@ export function highlightPython(source) {
       continue;
     }
 
-    // String literal (including unclosed while typing)
     if (ch === '"' || ch === "'") {
       const q = ch;
       let j = i + 1;
@@ -69,7 +51,6 @@ export function highlightPython(source) {
       continue;
     }
 
-    // Number
     if (ch >= '0' && ch <= '9') {
       let j = i;
       while (j < n && ((source[j] >= '0' && source[j] <= '9') || source[j] === '.')) j++;
@@ -78,7 +59,6 @@ export function highlightPython(source) {
       continue;
     }
 
-    // Identifier / keyword / function
     if (/[a-zA-Zа-яА-ЯёЁ_]/.test(ch)) {
       let j = i;
       while (j < n && /[a-zA-Zа-яА-ЯёЁ0-9_]/.test(source[j])) j++;
@@ -87,7 +67,7 @@ export function highlightPython(source) {
         out += `<span class="tok-keyword">${escapeHtml(word)}</span>`;
       } else if (word === 'True' || word === 'False' || word === 'None') {
         out += `<span class="tok-bool">${escapeHtml(word)}</span>`;
-      } else if (word === 'render' || word === 'bloom') {
+      } else if (word === 'bloom' || word === 'shade' || word === 'unfold') {
         out += `<span class="tok-fn">${escapeHtml(word)}</span>`;
       } else {
         out += `<span class="tok-ident">${escapeHtml(word)}</span>`;
@@ -96,7 +76,6 @@ export function highlightPython(source) {
       continue;
     }
 
-    // Punctuation
     if ('=(),:'.includes(ch)) {
       out += `<span class="tok-punct">${escapeHtml(ch)}</span>`;
       i++;
@@ -110,18 +89,15 @@ export function highlightPython(source) {
   return out;
 }
 
-/**
- * Create a frame-driven typing controller for Act 3 (no runaway intervals,
- * easy to pause/cancel cleanly on act jumps).
- */
-export function createTyper({ onTick, onDone }) {
+export function createTyper({ onTick, onEvent, onDone }) {
   let text = '';
   let stepIdx = 0;
   let charIdx = 0;
   let deleted = 0;
-  let waitMs = 260;
+  let waitMs = 240;
   let done = false;
   let tickCount = 0;
+  let lastTag = null;
 
   return {
     getText() {
@@ -142,6 +118,11 @@ export function createTyper({ onTick, onDone }) {
         return;
       }
 
+      if (step.tag && step.tag !== lastTag) {
+        lastTag = step.tag;
+        onEvent?.(step.tag);
+      }
+
       if (step.pause) {
         stepIdx++;
         waitMs = step.pause;
@@ -152,7 +133,7 @@ export function createTyper({ onTick, onDone }) {
         if (deleted < step.backspace) {
           text = text.slice(0, -1);
           deleted++;
-          waitMs = step.baseMs + Math.random() * 24;
+          waitMs = step.baseMs + Math.random() * 20;
           onTick?.(text, tickCount++, true);
         } else {
           deleted = 0;
@@ -165,14 +146,14 @@ export function createTyper({ onTick, onDone }) {
       if (charIdx < step.text.length) {
         const ch = step.text[charIdx++];
         text += ch;
-        const jitter = Math.random() * 22;
-        const extra = ch === '\n' ? 85 : ch === ',' ? 45 : ch === ' ' ? 12 : 0;
+        const jitter = Math.random() * 20;
+        const extra = ch === '\n' ? 75 : ch === ',' ? 40 : ch === ' ' ? 10 : 0;
         waitMs = step.baseMs + jitter + extra;
         onTick?.(text, tickCount++, false);
       } else {
         charIdx = 0;
         stepIdx++;
-        waitMs = 35;
+        waitMs = 30;
       }
     }
   };
@@ -181,12 +162,12 @@ export function createTyper({ onTick, onDone }) {
 export function configureAct3Physics(system) {
   system.resetModes();
   system.setParallaxEnabled(false);
-  system.springK = 26.0;
-  system.damping = 0.84;
-  system.colorLerp = 0.12;
+  system.springK = 28.0;
+  system.damping = 0.83;
+  system.colorLerp = 0.14;
   system.windAmp = 0.015;
   system.windFreq = 0.9;
-  system.shimmerAmp = 0.04;
+  system.shimmerAmp = 0.03;
   system.touchRadius = 1.1;
   system.touchStrength = 0.9;
   system.touchSwirl = 0.95;

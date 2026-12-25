@@ -1,10 +1,73 @@
 import * as THREE from 'three';
 
+const ATLAS_SLOTS = 16;
+const SLOT_SIZE = 128;
+
+// Slot 0 = procedural radial dot (unused in atlas texture).
+// Slots 1..8 = crisp bold Cyrillic characters from "ты лучшая"
+// Slot 9 = golden stamen dot '·'
+export const GLYPH_CHARS = ['т', 'ы', 'л', 'у', 'ч', 'ш', 'а', 'я'];
+export const GLYPH_MAP = {
+  'т': 1,
+  'ы': 2,
+  'л': 3,
+  'у': 4,
+  'ч': 5,
+  'ш': 6,
+  'а': 7,
+  'я': 8,
+  '·': 9
+};
+
+function createGlyphAtlasTexture() {
+  const canvas = document.createElement('canvas');
+  canvas.width = ATLAS_SLOTS * SLOT_SIZE;
+  canvas.height = SLOT_SIZE;
+  const ctx = canvas.getContext('2d');
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+  ctx.fillStyle = '#ffffff';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.font = '800 92px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "DejaVu Sans Mono", "Courier New", monospace';
+
+  // Gentle soft shadow inside canvas cell gives each letter luminous anti-aliased weight
+  ctx.shadowColor = 'rgba(255, 255, 255, 0.55)';
+  ctx.shadowBlur = 7;
+
+  for (let i = 0; i < GLYPH_CHARS.length; i++) {
+    const ch = GLYPH_CHARS[i];
+    const slot = i + 1;
+    const cx = slot * SLOT_SIZE + SLOT_SIZE * 0.5;
+    const cy = SLOT_SIZE * 0.53;
+    ctx.fillText(ch, cx, cy);
+    // Double-pass for ultra-crisp bold fill
+    ctx.fillText(ch, cx, cy);
+  }
+
+  // Slot 9: soft tiny diamond/circle core dot for stamens
+  ctx.shadowBlur = 12;
+  ctx.beginPath();
+  ctx.arc(9 * SLOT_SIZE + SLOT_SIZE * 0.5, SLOT_SIZE * 0.5, 28, 0, Math.PI * 2);
+  ctx.fill();
+
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.flipY = false; // matches gl_PointCoord.y (0=top, 1=bottom)
+  texture.generateMipmaps = false;
+  texture.minFilter = THREE.LinearFilter;
+  texture.magFilter = THREE.LinearFilter;
+  texture.wrapS = THREE.ClampToEdgeWrapping;
+  texture.wrapT = THREE.ClampToEdgeWrapping;
+  texture.needsUpdate = true;
+  return texture;
+}
+
 const VERTEX_SHADER = /* glsl */ `
   attribute vec3 aColor;
   attribute float aSize;
   attribute float aAlpha;
   attribute float aSoftness;
+  attribute float aGlyph;
 
   uniform float uPixelRatio;
   uniform float uScaleFactor;
@@ -13,6 +76,7 @@ const VERTEX_SHADER = /* glsl */ `
   varying vec3 vColor;
   varying float vAlpha;
   varying float vSoftness;
+  varying float vGlyph;
 
   void main() {
     vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
@@ -20,44 +84,66 @@ const VERTEX_SHADER = /* glsl */ `
 
     // Subtle depth-of-field bokeh relative to z=0 plane
     float dofDist = abs(viewDist - uFocusDist);
-    float dof = clamp(dofDist * 0.19, 0.0, 0.85);
+    float dof = clamp(dofDist * 0.16, 0.0, 0.85);
 
-    float pointSize = aSize * uScaleFactor * uPixelRatio * (1.0 + dof * 0.55) * (uFocusDist / viewDist);
-    gl_PointSize = clamp(pointSize, 1.0, 68.0);
+    float sizeBoost = aGlyph >= 0.5 ? 1.0 : (1.0 + dof * 0.5);
+    float pointSize = aSize * uScaleFactor * uPixelRatio * sizeBoost * (uFocusDist / viewDist);
+    gl_PointSize = clamp(pointSize, 1.0, 72.0);
 
-    // Slight attenuation out of focus for dreamy engraving depth
-    vAlpha = aAlpha * (1.0 - dof * 0.28);
-    vSoftness = clamp(aSoftness + dof * 0.35, 0.0, 1.0);
+    // Slight attenuation out of focus for dot engraving; keep glyphs sharp & vibrant
+    vAlpha = aGlyph >= 0.5 ? aAlpha : aAlpha * (1.0 - dof * 0.24);
+    vSoftness = clamp(aSoftness + (aGlyph >= 0.5 ? 0.0 : dof * 0.30), 0.0, 1.0);
     vColor = aColor;
+    vGlyph = aGlyph;
 
     gl_Position = projectionMatrix * mvPosition;
   }
 `;
 
 const FRAGMENT_SHADER = /* glsl */ `
+  uniform sampler2D uGlyphAtlas;
+  uniform float uAtlasSlots;
+
   varying vec3 vColor;
   varying float vAlpha;
   varying float vSoftness;
+  varying float vGlyph;
 
   void main() {
+    if (vAlpha < 0.004) discard;
+
+    if (vGlyph >= 0.5) {
+      // Sample upright Cyrillic glyph from horizontal atlas strip
+      float slot = floor(vGlyph + 0.5);
+      // Slight inset avoids edge bleed between adjacent slots
+      float lx = mix(0.03, 0.97, gl_PointCoord.x);
+      float ly = mix(0.03, 0.97, gl_PointCoord.y);
+      vec2 uv = vec2((slot + lx) / uAtlasSlots, ly);
+      float mask = texture2D(uGlyphAtlas, uv).a;
+      if (mask < 0.035) discard;
+      float alpha = mask * vAlpha;
+      vec3 col = vColor * (1.06 + mask * 0.28);
+      gl_FragColor = vec4(col, alpha);
+      return;
+    }
+
     vec2 uv = gl_PointCoord - vec2(0.5);
     float d = length(uv) * 2.0;
     if (d > 1.0) discard;
 
-    // Sharp stipple dot with rich luminous halo for engraving points (softness ~ 0.15-0.4)
-    // Smooth wide velvety glow for Kappi's eyes & soft auras (softness ~ 0.75-1.0)
+    // Sharp stipple dot with rich luminous halo (softness ~ 0.15-0.4)
+    // Smooth wide velvety glow for Kappi's eyes & flower aura (softness ~ 0.75-1.0)
     float sharpCore = pow(max(1.0 - d, 0.0), 1.85);
     float sharpHalo = exp(-d * d * 4.2) * 0.72;
     float crispDot = sharpCore * 0.95 + sharpHalo * 0.58;
 
-    float softGlow = exp(-d * d * 2.45) * pow(max(1.0 - d, 0.0), 1.15);
+    float softGlow = exp(-d * d * 2.4) * pow(max(1.0 - d, 0.0), 1.15);
 
     float shape = mix(crispDot, softGlow, vSoftness);
     float alpha = shape * vAlpha;
     if (alpha < 0.004) discard;
 
-    // Luminous pearl hot-core for crisp engraving highlights
-    vec3 col = vColor * (1.05 + sharpCore * (1.0 - vSoftness) * 0.35);
+    vec3 col = vColor * (1.05 + sharpCore * (1.0 - vSoftness) * 0.34);
     gl_FragColor = vec4(col, alpha);
   }
 `;
@@ -100,17 +186,16 @@ export class ParticleSystem {
     this.targetAlpha = new Float32Array(count);
     this.softness = new Float32Array(count);
     this.targetSoftness = new Float32Array(count);
+    this.glyph = new Float32Array(count);
 
     this.swayWeight = new Float32Array(count);
     this.phase = new Float32Array(count);
     this.speedMul = new Float32Array(count);
-    // mode: 0 = anchored/spring target, 1 = free falling petal particle
+    // mode: 0 = anchored/spring target, 1 = free drifting particle
     this.mode = new Uint8Array(count);
-    // Free-falling offset/drift storage
     this.driftOrigin = new Float32Array(count * 3);
-    this.driftMeta = new Float32Array(count * 4); // speedY, speedX, swayAmp, swayFreq
+    this.driftMeta = new Float32Array(count * 4);
 
-    // Initialize particles into a delicate dark ambient sphere so first frame is clean
     for (let i = 0; i < count; i++) {
       const i3 = i * 3;
       const r = 1.5 + Math.random() * 6.5;
@@ -134,6 +219,7 @@ export class ParticleSystem {
       this.targetAlpha[i] = 0.0;
       this.softness[i] = 0.35;
       this.targetSoftness[i] = 0.35;
+      this.glyph[i] = 0.0;
       this.phase[i] = Math.random() * Math.PI * 2;
       this.speedMul[i] = 0.72 + Math.random() * 0.56;
     }
@@ -144,18 +230,23 @@ export class ParticleSystem {
     this.sizeAttr = new THREE.BufferAttribute(this.size, 1);
     this.alphaAttr = new THREE.BufferAttribute(this.alpha, 1);
     this.softAttr = new THREE.BufferAttribute(this.softness, 1);
+    this.glyphAttr = new THREE.BufferAttribute(this.glyph, 1);
 
     this.posAttr.setUsage(THREE.DynamicDrawUsage);
     this.colAttr.setUsage(THREE.DynamicDrawUsage);
     this.sizeAttr.setUsage(THREE.DynamicDrawUsage);
     this.alphaAttr.setUsage(THREE.DynamicDrawUsage);
     this.softAttr.setUsage(THREE.DynamicDrawUsage);
+    this.glyphAttr.setUsage(THREE.DynamicDrawUsage);
 
     this.geometry.setAttribute('position', this.posAttr);
     this.geometry.setAttribute('aColor', this.colAttr);
     this.geometry.setAttribute('aSize', this.sizeAttr);
     this.geometry.setAttribute('aAlpha', this.alphaAttr);
     this.geometry.setAttribute('aSoftness', this.softAttr);
+    this.geometry.setAttribute('aGlyph', this.glyphAttr);
+
+    this.glyphAtlas = createGlyphAtlasTexture();
 
     this.material = new THREE.ShaderMaterial({
       vertexShader: VERTEX_SHADER,
@@ -163,7 +254,9 @@ export class ParticleSystem {
       uniforms: {
         uPixelRatio: { value: this.pixelRatio },
         uScaleFactor: { value: 1.0 },
-        uFocusDist: { value: this.focusDist }
+        uFocusDist: { value: this.focusDist },
+        uGlyphAtlas: { value: this.glyphAtlas },
+        uAtlasSlots: { value: ATLAS_SLOTS }
       },
       transparent: true,
       depthWrite: false,
@@ -231,10 +324,22 @@ export class ParticleSystem {
     this.worldHeight = 2 * Math.tan(vFov / 2) * this.focusDist;
     this.worldWidth = this.worldHeight * this.camera.aspect;
 
-    // Scale point sizes cleanly relative to an 844px mobile reference height
     const scaleFactor = THREE.MathUtils.clamp(this.height / 844, 0.72, 1.45);
     this.material.uniforms.uPixelRatio.value = this.pixelRatio;
     this.material.uniforms.uScaleFactor.value = scaleFactor;
+  }
+
+  /**
+   * Returns true if viewport changed (e.g. Telegram delayed expand()) and resizes cleanly.
+   */
+  syncSizeIfChanged() {
+    const w = Math.max(window.innerWidth, 1);
+    const h = Math.max(window.innerHeight, 1);
+    if (w !== this.width || h !== this.height) {
+      this.resize();
+      return true;
+    }
+    return false;
   }
 
   getWorldBounds() {
@@ -317,6 +422,11 @@ export class ParticleSystem {
     }
   }
 
+  setGlyphsZero() {
+    this.glyph.fill(0);
+    this.glyphAttr.needsUpdate = true;
+  }
+
   snapTargetsToCurrent() {
     for (let i = 0; i < this.count; i++) {
       const i3 = i * 3;
@@ -340,11 +450,13 @@ export class ParticleSystem {
     this.sizeAttr.needsUpdate = true;
     this.alphaAttr.needsUpdate = true;
     this.softAttr.needsUpdate = true;
+    this.glyphAttr.needsUpdate = true;
   }
 
   resetModes() {
     this.mode.fill(0);
     this.swayWeight.fill(0);
+    this.setGlyphsZero();
   }
 
   triggerVortexBurst(radialStrength = 5.6, swirlStrength = 7.2, zScatter = 2.8) {
@@ -367,7 +479,6 @@ export class ParticleSystem {
   update(dt, elapsed) {
     const clampedDt = Math.min(Math.max(dt, 0.001), 0.033);
 
-    // Smooth pointer velocity
     if (this.pointerActive) {
       const rawVX = (this.pointerX - this.prevPointerX) / clampedDt;
       const rawVY = (this.pointerY - this.prevPointerY) / clampedDt;
@@ -380,7 +491,6 @@ export class ParticleSystem {
       this.pointerVY *= 0.85;
     }
 
-    // Parallax damping
     this.rotX += (this.targetRotX - this.rotX) * 0.065;
     this.rotY += (this.targetRotY - this.rotY) * 0.065;
     this.points.rotation.x = this.rotX;
@@ -422,8 +532,8 @@ export class ParticleSystem {
     const wFreq = this.windFreq;
     const sAmp = this.shimmerAmp;
 
-    const halfW = this.worldWidth * 0.5 + 1.1;
-    const halfH = this.worldHeight * 0.5 + 1.2;
+    const halfW = this.worldWidth * 0.5 + 1.0;
+    const halfH = this.worldHeight * 0.5 + 1.0;
 
     for (let i = 0; i < this.count; i++) {
       const i3 = i * 3;
@@ -436,23 +546,19 @@ export class ParticleSystem {
 
       let tx, ty, tz;
       if (mode[i] === 1) {
-        // Free-falling 3D petal cluster particle
         const i4 = i * 4;
         const dySpeed = driftMeta[i4];
         const dxSpeed = driftMeta[i4 + 1];
         const swAmp = driftMeta[i4 + 2];
         const swFreq = driftMeta[i4 + 3];
 
-        // Advance anchor origin gently diagonally downward-left
         let ox = driftOrigin[i3] + dxSpeed * clampedDt;
         let oy = driftOrigin[i3 + 1] - dySpeed * clampedDt;
         let oz = driftOrigin[i3 + 2];
 
-        // Wrap smoothly around screen edges
-        if (oy < -halfH || ox < -halfW) {
-          oy = halfH - Math.random() * 0.8;
-          ox = -halfW * 0.25 + Math.random() * (halfW * 1.45);
-          // Also teleport the particle so no streak flies across the screen
+        if (oy < -halfH || ox < -halfW || ox > halfW) {
+          oy = halfH - Math.random() * 0.7;
+          ox = (Math.random() - 0.5) * this.worldWidth * 1.15;
           x += ox - driftOrigin[i3];
           y += oy - driftOrigin[i3 + 1];
         }
@@ -461,11 +567,9 @@ export class ParticleSystem {
         driftOrigin[i3 + 2] = oz;
 
         const ph = phase[i];
-        const sway = Math.sin(elapsed * swFreq + ph) * swAmp;
-        const tumble = Math.cos(elapsed * (swFreq * 1.25) + ph);
-        tx = ox + target[i3] * (0.45 + 0.55 * Math.abs(tumble)) + sway;
-        ty = oy + target[i3 + 1] * (0.55 + 0.45 * Math.sin(elapsed * swFreq * 1.1 + ph * 0.7));
-        tz = oz + target[i3 + 2] + Math.sin(elapsed * swFreq * 0.9 + ph) * 0.14;
+        tx = ox + target[i3] + Math.sin(elapsed * swFreq + ph) * swAmp;
+        ty = oy + target[i3 + 1];
+        tz = oz + target[i3 + 2] + Math.sin(elapsed * swFreq * 0.8 + ph) * 0.14;
       } else {
         tx = target[i3];
         ty = target[i3 + 1];
@@ -484,13 +588,11 @@ export class ParticleSystem {
         }
       }
 
-      // Spring force pulling back to target
       const k = baseK * speedMul[i];
       vx += (tx - x) * k * clampedDt;
       vy += (ty - y) * k * clampedDt;
       vz += (tz - z) * (k * 0.9) * clampedDt;
 
-      // Vortex + radial repulsion touch physics ("отмагничивание")
       if (hasTouch) {
         const dx = x - px;
         const dy = y - py;
@@ -503,14 +605,13 @@ export class ParticleSystem {
           const nx = dx * invD;
           const ny = dy * invD;
 
-          // Radial push + tangential swirl + pointer drag wake
-          const push = smooth * 22.0 * tStr;
-          const swirlSign = ((i & 1) === 0 ? 1 : -1) * 0.28 + 0.72;
-          const swirl = smooth * 18.5 * tStr * tSwirl * swirlSign;
+          const push = smooth * 26.0 * tStr;
+          const swirlSign = ((i & 1) === 0 ? 1 : -1) * 0.35 + 0.65;
+          const swirl = smooth * 22.0 * tStr * tSwirl * swirlSign;
 
-          vx += (nx * push - ny * swirl + pvx * smooth * 0.55 * tStr) * clampedDt;
-          vy += (ny * push + nx * swirl + pvy * smooth * 0.55 * tStr) * clampedDt;
-          vz += smooth * Math.sin(phase[i] + elapsed * 3.0) * 7.5 * tStr * clampedDt;
+          vx += (nx * push - ny * swirl + pvx * smooth * 0.65 * tStr) * clampedDt;
+          vy += (ny * push + nx * swirl + pvy * smooth * 0.65 * tStr) * clampedDt;
+          vz += smooth * Math.sin(phase[i] + elapsed * 3.0) * 9.0 * tStr * clampedDt;
         }
       }
 
@@ -529,7 +630,6 @@ export class ParticleSystem {
       vel[i3 + 1] = vy;
       vel[i3 + 2] = vz;
 
-      // Smooth visual interpolation
       col[i3] += (targetCol[i3] - col[i3]) * cLerp;
       col[i3 + 1] += (targetCol[i3 + 1] - col[i3 + 1]) * cLerp;
       col[i3 + 2] += (targetCol[i3 + 2] - col[i3 + 2]) * cLerp;
@@ -555,6 +655,7 @@ export class ParticleSystem {
   dispose() {
     this.geometry.dispose();
     this.material.dispose();
+    this.glyphAtlas.dispose();
     this.renderer.dispose();
   }
 }

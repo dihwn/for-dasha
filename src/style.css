@@ -42,16 +42,16 @@ body {
   position: fixed;
   left: 50%;
   top: 50%;
-  width: 180px;
-  height: 60px;
+  width: 220px;
+  height: 92px;
   transform: translate(-50%, -50%);
   background: transparent;
   border: none;
   border-radius: 999px;
   cursor: pointer;
-  z-index: 20;
+  z-index: 30;
   outline: none;
-  touch-action: none;
+  touch-action: manipulation;
   pointer-events: none;
 }
 
